@@ -1400,6 +1400,15 @@
     showOnly('gameScreen');
     renderAll();
     if (state.gameOver) showEndModal();
+    else if (state.pendingDefense) {
+      const pd = state.pendingDefense;
+      const fc = cityById(pd.fromId), dc = cityById(pd.dstId);
+      if (fc && dc && dc.owner === state.playerFaction && fc.owner !== state.playerFaction) {
+        openDefensePrompt({ fromCity: fc, dst: dc, atk: pd.atk });
+      } else {
+        state.pendingDefense = null; saveGame();
+      }
+    }
   };
   $('customRulerBtn').onclick = () => confirmOverwrite(openCustomRulerModal);
   $('titleMetaBtn').onclick = openMetaModal;
@@ -2340,8 +2349,9 @@
     const activeTruces = Object.keys(state.truces).filter(k => state.truces[k] > 0).length;
     const truceCost = 300 + (state.truceCount || 0) * 150 + activeTruces * 100;
     const tried = !!state.truceTriedThisTurn;
+    const rumorTried = !!state.rumorTriedThisTurn;
     openModal('🤝 외교 · 계략', `
-      <div style="font-size:12px;color:var(--muted);">기준 성: ${city.name} (금 ${fmt(city.gold)}) · 신용도 <b>${state.trust}</b> · 정전은 <b>월 1회</b>${tried ? ' (이번 달 시도 완료)' : ''}</div>
+      <div style="font-size:12px;color:var(--muted);">기준 성: ${city.name} (금 ${fmt(city.gold)}) · 신용도 <b>${state.trust}</b> · 정전·위서의심 각 <b>월 1회</b></div>
       <div class="opt-list">
         ${aliveEnemies.map(fid => {
           const f = FACTIONS[fid];
@@ -2351,7 +2361,7 @@
             <div style="display:flex;justify-content:space-between;"><b>${f.name}</b><span style="font-size:11px;color:var(--muted);">${tr > 0 ? `정전 ${tr}턴 남음` : '교전 중'}${shaky ? ` · ⚠️동요 ${shaky}명` : ''}</span></div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
               <button data-act="truce" data-fid="${fid}" ${(tr > 0 || tried) ? 'disabled' : ''}>정전 요청 (금 ${truceCost})</button>
-              <button data-act="rumor" data-fid="${fid}">위서의심 (금 200)</button>
+              <button data-act="rumor" data-fid="${fid}" ${rumorTried ? 'disabled' : ''}>위서의심 (금 200)</button>
             </div>
           </div>`;
         }).join('')}
@@ -2377,8 +2387,10 @@
               showToast('정전 거절됨', 'bad');
             }
           } else {
+            if (state.rumorTriedThisTurn) { showToast('위서의심은 한 달에 1번만 가능합니다.', 'bad'); return; }
             if (city.gold < 200) { showToast('금 200이 필요합니다.', 'bad'); return; }
             city.gold -= 200;
+            state.rumorTriedThisTurn = true;
             const eGens = state.generals.filter(g => g.faction === fid && !g.ruler).sort((a, b) => a.loy - b.loy);
             if (eGens.length) {
               const target = eGens[0];
@@ -2735,9 +2747,9 @@
     const loyMul = 0.90 + (atk.gen.loy || 80) / 1000;
     const flankCount = battle.units.filter(u => u.troops > 0 && u.side === atk.side && u.id !== atk.id && hexDist(u, def) === 1).length;
     const flank = 1 + flankCount * 0.18;
-    const aiDmgMap = { baekje: 1.5, goguryeo: 1.85, silla: 1.7, gaya: 1.55 };
-    const baseEnemyDmg = aiDmgMap[state.playerFaction] || 1.55;
-    const aiBoost = atk.side === 'def' ? (state.hardMode ? baseEnemyDmg + 0.25 : baseEnemyDmg) : 1.0;
+    const isDefBattle = battle.playerSide === 'def';
+    const defHoldBonus = def.side === 'def' ? 1.20 : 1.0;
+    const aiBoost = (!isDefBattle && atk.side === 'def') ? (state.hardMode ? 1.32 : 1.18) : (isDefBattle && atk.side === 'atk' && state.hardMode ? 1.15 : 1.0);
     const atkSk = HERO_SKILLS[atk.gen.id];
     const defSk = HERO_SKILLS[def.gen.id];
     const traitAtk = (atkSk && atkSk.type === 'atk') ? (1 + atkSk.val) : 1.0;
@@ -2748,7 +2760,7 @@
     const intFireRes = tag.includes('화계') ? (1 + (def.gen.int || 60) / 420) : 1;
     const tierArrowRes = (def.side === 'def' && tag.includes('사격'))
       ? (battle.defTier === 3 ? 1.25 : (battle.defTier === 2 ? 1.12 : 1)) : 1;
-    const dmg = Math.max(80, Math.round((atk.troops * 0.19 + atk.gen.war * 2.5 + atk.gen.ldr * 1.45) * baseMult * tAtk * intAtkMul * traitAtk * traitDef * flank * moraleMul * trainMul * loyMul * aiBoost / (tDef * cityDef * cityLoy * intFireRes * tierArrowRes) * (0.9 + Math.random()*0.2)));
+    const dmg = Math.max(80, Math.round((atk.troops * 0.19 + atk.gen.war * 2.5 + atk.gen.ldr * 1.45) * baseMult * tAtk * intAtkMul * traitAtk * traitDef * flank * moraleMul * trainMul * loyMul * aiBoost / (tDef * cityDef * cityLoy * defHoldBonus * intFireRes * tierArrowRes) * (0.9 + Math.random()*0.2)));
     def.troops = Math.max(0, def.troops - dmg);
     def.morale = clamp(def.morale - 8, 10, 100);
     spawnFloat(def.col, def.row, `-${dmg}`);
@@ -2762,7 +2774,7 @@
 
     if (def.troops <= 0) {
       bLog(`💥 ${def.gen.name} 부대 궤멸!`);
-      if (def.side === 'def' && def.gen.id !== 'garrison' && Math.random() < 0.58) {
+      if (def.side === 'def' && battle.playerSide !== 'def' && def.gen.id !== 'garrison' && Math.random() < 0.58) {
         if (!battle.captives.some(g => g.id === def.gen.id)) {
           battle.captives.push(def.gen);
           bLog(`🪢 ${def.gen.name} 생포!`);
@@ -3104,14 +3116,33 @@
     $('bRetreat').onclick = () => {
       if (battle.busy) return;
       if (isDef) {
-        const atkSurv = battle.units.filter(u => u.side === 'atk').reduce((s, u) => s + u.troops, 0);
-        const oldOwner = battle.toCity.owner;
-        battle.toCity.owner = battle.atkFaction;
-        relocateDefeatedGenerals(battle.toCity, oldOwner);
-        battle.toCity.troops = Math.max(300, atkSurv);
-        addLog(`⚠️ ${battle.toCity.name}에서 철수하여 성이 함락되었습니다.`, 'bad');
-        showToast(`${battle.toCity.name} 함락`, 'bad');
-        battle = null; showOnly('gameScreen'); checkEndState(); saveGame(); renderAll();
+        openModal('🏳️ 성 포기 확인', `
+          <div style="font-size:13.5px;line-height:1.6;">
+            정말 <b>${battle.toCity.name}</b>을(를) 포기하고 철수할까요?<br>
+            성은 적에게 넘어가고 수비 장수 충성도가 떨어집니다.
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+            <button id="yieldCancel" class="primary">계속 수비</button>
+            <button id="yieldConfirm" class="danger">성 포기</button>
+          </div>
+        `, body => {
+          body.querySelector('#yieldCancel').onclick = () => closeModal();
+          body.querySelector('#yieldConfirm').onclick = () => {
+            closeModal();
+            const atkSurv = battle.units.filter(u => u.side === 'atk').reduce((s, u) => s + u.troops, 0);
+            const oldOwner = battle.toCity.owner;
+            battle.units.filter(u => u.side === 'def' && u.gen && !u.gen.ruler && u.gen.id !== 'garrison').forEach(u => {
+              u.gen.loy = clamp((u.gen.loy ?? 80) - 8, 10, 100);
+            });
+            battle.toCity.owner = battle.atkFaction;
+            relocateDefeatedGenerals(battle.toCity, oldOwner);
+            battle.toCity.troops = Math.max(300, atkSurv);
+            state.pendingDefense = null;
+            addLog(`⚠️ ${battle.toCity.name}에서 철수하여 성이 함락되었습니다. (장수 충성도 -8)`, 'bad');
+            showToast(`${battle.toCity.name} 함락`, 'bad');
+            battle = null; showOnly('gameScreen'); checkEndState(); saveGame(); renderAll();
+          };
+        });
         return;
       }
       const rem = battle.units.filter(u => u.side === 'atk').reduce((s, u) => s + u.troops, 0);
@@ -3587,6 +3618,10 @@
         battle.toCity.troops = Math.max(300, atkSurv);
         addLog(`⚠️ ${FACTIONS[battle.atkFaction].name}의 총공세로 ${battle.toCity.name}이(가) 함락됐습니다!`, 'bad');
         showToast(`⚠️ ${battle.toCity.name} 함락!`, 'bad');
+        battle.units.filter(u => u.side === 'def' && u.gen && !u.gen.ruler && u.gen.id !== 'garrison').forEach(u => {
+          u.gen.loy = clamp((u.gen.loy ?? 80) - 8, 10, 100);
+        });
+        state.pendingDefense = null;
         const dstName = battle.toCity.name;
         battle = null;
         showOnly('gameScreen');
@@ -3644,6 +3679,7 @@
       battle.toCity.troops = Math.max(300, dSurv);
       if (battle.playerSide === 'def') {
         playSfx('win');
+        state.pendingDefense = null;
         battle.toCity.loyalty = clamp((battle.toCity.loyalty || 70) + 6, 0, 100);
         addLog(`🛡️ 대승! ${battle.toCity.name} 수비군이 ${FACTIONS[battle.atkFaction].name} 침공군을 격퇴했습니다! (생존 ${fmt(dSurv)}명)`, 'good');
         showToast(`🛡️ ${battle.toCity.name} 방어 대승!`, 'good');
@@ -3653,7 +3689,10 @@
         return true;
       }
       playSfx('lose');
-      addLog(`${battle.toCity.name} 공략에 실패했습니다.`);
+      battle.units.filter(u => u.side === 'atk' && u.gen && !u.gen.ruler).forEach(u => {
+        u.gen.loy = clamp((u.gen.loy ?? 80) - 6, 10, 100);
+      });
+      addLog(`${battle.toCity.name} 공략에 실패했습니다. (참전 장수 충성도 -6)`);
       showToast(`${battle.toCity.name} 공략 실패`, 'bad');
       battle = null;
       showOnly('gameScreen');
@@ -3782,11 +3821,13 @@
       </div>
     `, body => {
       body.querySelector('#defManualBtn').onclick = () => {
+        state.pendingDefense = null; saveGame();
         closeModal();
         playSfx('drum');
         startDefenseBattle(fromCity, dst, atk);
       };
       body.querySelector('#defAutoBtn').onclick = () => {
+        state.pendingDefense = null;
         closeModal();
         const oldOwner = dst.owner;
         const winRate = atk / (dst.troops * dst.def + 1);
@@ -3822,6 +3863,7 @@
     state.weather = WEATHERS[rand(0, WEATHERS.length - 1)].id;
     state.truces = state.truces || {};
     state.truceTriedThisTurn = false;
+    state.rumorTriedThisTurn = false;
     Object.keys(state.truces).forEach(k => {
       state.truces[k]--;
       if (state.truces[k] <= 0) delete state.truces[k];
@@ -3850,7 +3892,10 @@
         if (desert > 0) {
           c.troops -= desert;
           c.loyalty = clamp(c.loyalty - 4, 0, 100);
-          if (c.owner === state.playerFaction) addLog(`⚠️ ${c.name} 군량 고갈! 병력 ${fmt(desert)}명 이탈`, 'bad');
+          if (c.owner === state.playerFaction) {
+            gensInCity(c.id).filter(g => !g.ruler).forEach(g => { g.loy = clamp((g.loy ?? 80) - 5, 10, 100); });
+            addLog(`⚠️ ${c.name} 군량 고갈! 병력 ${fmt(desert)}명 이탈 · 장수 충성 -5`, 'bad');
+          }
         }
       } else {
         c.food = nextFood;
@@ -3952,11 +3997,12 @@
       const aiAtkChance = (aiAtkMap[state.playerFaction] || 0.33) + (state.hardMode ? 0.10 : 0);
       const enemyCities = state.cities.filter(c => c.owner !== state.playerFaction);
       enemyCities.forEach(c => {
-        const cap = state.hardMode ? 12500 : 9500;
-        if (c.troops < cap && c.gold >= 150 && Math.random() < 0.72) {
-          c.gold -= 100; c.troops += aiDraft;
+        const endgameLeft = enemyCities.length <= 3;
+        const cap = endgameLeft ? (state.hardMode ? 8000 : 6200) : (state.hardMode ? 12500 : 9500);
+        if (c.troops < cap && c.gold >= 150 && Math.random() < (endgameLeft ? 0.42 : 0.72)) {
+          c.gold -= 100; c.troops += endgameLeft ? Math.round(aiDraft * 0.6) : aiDraft;
         }
-        c.train = clamp(c.train + 4, 0, 95);
+        c.train = endgameLeft ? clamp(c.train - 2, 40, 95) : clamp(c.train + 4, 0, 95);
         // Smarter threshold reduces endless ping-pong captures
         if (c.troops >= 4000 && Math.random() < aiAtkChance) {
           const targets = c.adj.map(cityById).filter(o => {
@@ -3975,6 +4021,7 @@
               if (!pendingDefense) {
                 c.troops -= atk;
                 pendingDefense = { fromCity: c, dst, atk };
+                state.pendingDefense = { fromId: c.id, dstId: dst.id, atk };
               }
             } else {
               c.troops -= atk;
@@ -4102,9 +4149,10 @@
   function shareText() {
     const f = FACTIONS[state.playerFaction].name;
     const hard = state.hardMode ? ' (패왕 모드)' : '';
-    if (state.result === 'lose') return `[파천 : 삼한에서 중원까지] ${f}, ${state.turn}턴 만에 멸망...${hard}\n나 대신 대륙을 삼켜 줄 사람?`;
+    const url = 'https://hoon10603.github.io/pacheon/';
+    if (state.result === 'lose') return `[파천 : 삼한에서 중원까지] ${f}, ${state.turn}턴 만에 멸망...${hard}\n나 대신 대륙을 삼켜 줄 사람?\n${url}`;
     const what = state.result === 'win' ? '천하통일' : '삼한통일';
-    return `[파천 : 삼한에서 중원까지] ${f}로 ${state.turn}턴 만에 ${what}!${hard}\n통솔 등급 ${gradeOf()}\n이 기록 깰 수 있어?`;
+    return `[파천 : 삼한에서 중원까지] ${f}로 ${state.turn}턴 만에 ${what}!${hard}\n통솔 등급 ${gradeOf()}\n이 기록 깰 수 있어?\n${url}`;
   }
   async function shareResult(body) {
     const text = shareText();
@@ -4185,6 +4233,13 @@
   };
   $('barNextMonthBtn').onclick = runEndTurn;
   const PATCH_NOTES = [
+    { ver: 'v1.17', date: '2026-12-28', items: [
+      '수비전 데미지 보너스 반전 버그 수정 (수비 측 1.2배 경감으로 공정화)',
+      '새로고침 시 침공 경보 유지(state.pendingDefense 저장·복원)',
+      '[성 포기] 오터치 방지 확인 창 추가 및 수비전 아군 [생포!] 오표기 제거',
+      '위서의심 월 1회 제한, 패전·군량 고갈 시 아군 장수 충성도 하락, 막판 적 피로도 적용',
+      '결과 공유 글에 웹 바로가기 링크(hoon10603.github.io/pacheon/) 포함'
+    ]},
     { ver: 'v1.16', date: '2026-12-28', items: [
       '버그 수정 5건: 튜토리얼 적 징병 차단(병력 650 고정), 튜토리얼 후 신군주 보존, 출진 군량 표시·차감(22%) 일치, 지도 비/눈/번영/민란 연기 정상 표시, 튜토리얼 계백·연개소문 고유 ID 수정',
       '직접 수비전 도입! 적 침공 시 [직접 수비전 지휘] 또는 [자동 방어 판정] 선택 가능',
