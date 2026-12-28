@@ -1504,11 +1504,11 @@
     if (applyBonus) addLog('전승 유산 적용: 보너스 자원과 전설 명장이 합류했습니다!', 'good');
     saveGame();
 
-    if (showIntro) openFactionIntro(factionId);
+    if (showIntro) openFactionIntro(factionId, customRuler);
     else { showOnly('gameScreen'); renderAll(); }
   }
 
-  function openFactionIntro(factionId) {
+  function openFactionIntro(factionId, customRuler = null) {
     const slides = FACTION_INTROS[factionId] || FACTION_INTROS.baekje;
     const f = FACTIONS[factionId];
     let idx = 0;
@@ -1549,10 +1549,10 @@
     $('introNextBtn').onclick = () => {
       playSfx('tap');
       if (idx < slides.length - 1) { idx++; showSlide(); }
-      else { clearInterval(introTimer); showOnly('gameScreen'); renderAll(); maybeStartTutorial(); }
+      else { clearInterval(introTimer); showOnly('gameScreen'); renderAll(); maybeStartTutorial(false, customRuler); }
     };
     $('introSkipBtn').onclick = () => {
-      clearInterval(introTimer); showOnly('gameScreen'); renderAll(); maybeStartTutorial();
+      clearInterval(introTimer); showOnly('gameScreen'); renderAll(); maybeStartTutorial(false, customRuler);
     };
   }
 
@@ -1560,6 +1560,8 @@
   let tutPrevState = null;
   let tutPrevLogs = null;
   let tutReturnToNew = null;
+  let tutReturnCustomRuler = null;
+  const FOOD_RATIO = 0.22;
 
   const VR_STEPS = [
     '<b>🔮 전장의 신:</b> 여긴 가상현실이다. 먼저 <b>[🏗 개발]</b>을 눌러 성을 키우거라!',
@@ -1591,8 +1593,9 @@
     battle = null;
     if (tutReturnToNew) {
       const f = tutReturnToNew;
-      tutReturnToNew = null; tutPrevState = null; tutPrevLogs = null;
-      newGame(f, false);
+      const cr = tutReturnCustomRuler;
+      tutReturnToNew = null; tutReturnCustomRuler = null; tutPrevState = null; tutPrevLogs = null;
+      newGame(f, false, cr);
       if (completed) showToast('🔥 진짜 642년 전쟁이 시작됐다!', 'good');
       return;
     }
@@ -1605,7 +1608,7 @@
     }
   }
 
-  function startTutorialCampaign(force = false, thenStartFaction = null) {
+  function startTutorialCampaign(force = false, thenStartFaction = null, customRuler = null) {
     if (!force) {
       if (loadMeta().clearCount > 0) return false;
       if (localStorage.getItem(TUT_DONE_KEY) === '1') return false;
@@ -1617,12 +1620,20 @@
       tutPrevState = null; tutPrevLogs = null;
     }
     tutReturnToNew = thenStartFaction;
+    tutReturnCustomRuler = customRuler || null;
     const pf = thenStartFaction || (state && state.playerFaction) || pickedFaction || 'silla';
     const ef = pf === 'baekje' ? 'silla' : 'baekje';
+    const tutHero = customRuler
+      ? { id: 'custom_ruler', name: customRuler.name, faction: pf, city: 'tut_home', ldr: customRuler.ldr, war: customRuler.war, int: customRuler.int, pol: customRuler.pol, cha: customRuler.cha, loy: 100, ruler: true, role: 'ruler', unit: customRuler.unit }
+      : (pf === 'baekje'
+        ? { id: 'gyebaek', name: '계백', faction: pf, city: 'tut_home', ldr: 94, war: 95, int: 82, pol: 68, cha: 92, loy: 100, ruler: true, role: 'champ', unit: 'spr' }
+        : pf === 'goguryeo'
+          ? { id: 'yeon', name: '연개소문', faction: pf, city: 'tut_home', ldr: 95, war: 96, int: 84, pol: 80, cha: 92, loy: 100, ruler: true, role: 'champ', unit: 'cav' }
+          : { id: 'yusin', name: '김유신', faction: pf, city: 'tut_home', ldr: 94, war: 94, int: 86, pol: 82, cha: 92, loy: 100, ruler: true, role: 'champ', unit: 'cav' });
     state = {
       stage: 1, year: 642, month: 1, turn: 1,
       playerFaction: pf, weather: 'clear', trust: 80, foodRate: 3,
-      truces: {},
+      truces: {}, truceTriedThisTurn: false, truceCount: 0,
       missionStep: 5, hardMode: false, ngBonus: false, gameOver: false,
       tutorialMode: true, tutStep: 0, deadIds: [],
       cities: [
@@ -1630,7 +1641,7 @@
         { id: 'tut_enemy', name: '연습 요새', x: 268, y: 205, terrain: '평원', def: 1.0, fort: 0, dev: 40, flood: 50, loyalty: 65, train: 50, adj: ['tut_home'], owner: ef, gold: 300, food: 600, troops: 650, acted: false, traded: false }
       ],
       generals: [
-        { id: 'yusin', name: pf === 'baekje' ? '계백' : (pf === 'goguryeo' ? '연개소문' : '김유신'), faction: pf, city: 'tut_home', ldr: 94, war: 94, int: 86, pol: 82, cha: 92, loy: 100, ruler: true, role: 'champ', unit: 'cav' },
+        tutHero,
         { id: 'tut_foe', name: '가상 수비장', faction: ef, city: 'tut_enemy', ldr: 58, war: 58, int: 52, pol: 50, cha: 50, loy: 80, ruler: false, role: 'gen', unit: 'spr' }
       ]
     };
@@ -1700,6 +1711,7 @@
     const grid = makeGrid(toCity);
     battle = {
       fromCity, toCity, atkFaction: 'goguryeo', defFaction: 'wei',
+      playerSide: 'atk', enemySide: 'def',
       grid, units: [...atkUnits, ...defUnits],
       atkFood: 6000, defTier: 3, starveCutShown: false,
       round: 1, selectedId: atkUnits[0].id, targetId: defUnits[0].id,
@@ -1710,11 +1722,11 @@
     renderBattle();
   }
 
-  function maybeStartTutorial(force = false) {
-    if (force) { startTutorialCampaign(true, null); return; }
+  function maybeStartTutorial(force = false, customRuler = null) {
+    if (force) { startTutorialCampaign(true, null, null); return; }
     if (loadMeta().clearCount > 0) return;
     if (localStorage.getItem(TUT_DONE_KEY) === '1') return;
-    startTutorialCampaign(false, state ? state.playerFaction : pickedFaction);
+    startTutorialCampaign(false, state ? state.playerFaction : pickedFaction, customRuler);
   }
 
   function advanceTutorial(cmd) {
@@ -1827,12 +1839,12 @@
   function renderMapWeather() {
     const layer = $('mapWeatherLayer');
     if (!layer) return;
-    const wx = state.weather || '맑음';
-    if (wx.includes('설') || wx.includes('눈')) {
+    const wx = state.weather || 'clear';
+    if (wx === 'snow' || wx.includes('설') || wx.includes('눈')) {
       layer.innerHTML = Array.from({ length: 18 }, (_, i) =>
         `<span class="wx-snow" style="left:${(i * 5.6 + 2) % 98}%;animation-duration:${(4.2 + (i % 4) * 0.9).toFixed(1)}s;animation-delay:${((i * 0.45) % 4.5).toFixed(1)}s;"></span>`
       ).join('');
-    } else if (wx.includes('우') || wx.includes('비')) {
+    } else if (wx === 'rain' || wx.includes('우') || wx.includes('비')) {
       layer.innerHTML = Array.from({ length: 20 }, (_, i) =>
         `<span class="wx-rain" style="left:${(i * 5.1 + 1) % 99}%;animation-duration:${(0.85 + (i % 3) * 0.25).toFixed(2)}s;animation-delay:${((i * 0.14) % 1.2).toFixed(2)}s;"></span>`
       ).join('');
@@ -1878,8 +1890,9 @@
       const f = FACTIONS[c.owner];
       const sel = c.id === selectedCityId;
       const isMineOpen = c.owner === state.playerFaction && !c.acted;
-      const isCrisis = (c.loy < 50 || c.food <= 0 || c.gold < 100);
-      const isProsper = (!isCrisis && c.gold >= 1800 && c.food >= 2000 && c.loy >= 70);
+      const cLoy = c.loyalty ?? 70;
+      const isCrisis = (cLoy < 50 || c.food <= 0 || c.gold < 100);
+      const isProsper = (!isCrisis && c.gold >= 1800 && c.food >= 2000 && cLoy >= 70);
       const isStrong = c.troops >= 3000;
       const tierImg = cityTierImg(c);
       const imgSize = sel ? 46 : (tierImg === 'city-lv3.png' ? 40 : (tierImg === 'city-lv2.png' ? 36 : 32));
@@ -2322,17 +2335,22 @@
   }
 
   function openDiploModal(city) {
+    state.truces = state.truces || {};
     const aliveEnemies = [...new Set(state.cities.map(c => c.owner))].filter(fid => fid !== state.playerFaction);
+    const activeTruces = Object.keys(state.truces).filter(k => state.truces[k] > 0).length;
+    const truceCost = 300 + (state.truceCount || 0) * 150 + activeTruces * 100;
+    const tried = !!state.truceTriedThisTurn;
     openModal('🤝 외교 · 계략', `
-      <div style="font-size:12px;color:var(--muted);">기준 성: ${city.name} (금 ${fmt(city.gold)}) · 현재 신용도 <b>${state.trust}</b></div>
+      <div style="font-size:12px;color:var(--muted);">기준 성: ${city.name} (금 ${fmt(city.gold)}) · 신용도 <b>${state.trust}</b> · 정전은 <b>월 1회</b>${tried ? ' (이번 달 시도 완료)' : ''}</div>
       <div class="opt-list">
         ${aliveEnemies.map(fid => {
           const f = FACTIONS[fid];
           const tr = state.truces[fid] || 0;
+          const shaky = state.generals.filter(g => g.faction === fid && !g.ruler && g.loy < 55).length;
           return `<div style="background:#101b18;border:1px solid rgba(154,125,67,.35);border-radius:8px;padding:8px;display:grid;gap:6px;">
-            <div style="display:flex;justify-content:space-between;"><b>${f.name}</b><span style="font-size:11px;color:var(--muted);">${tr > 0 ? `정전 ${tr}턴 남음` : '교전 중'}</span></div>
+            <div style="display:flex;justify-content:space-between;"><b>${f.name}</b><span style="font-size:11px;color:var(--muted);">${tr > 0 ? `정전 ${tr}턴 남음` : '교전 중'}${shaky ? ` · ⚠️동요 ${shaky}명` : ''}</span></div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-              <button data-act="truce" data-fid="${fid}" ${tr > 0 ? 'disabled' : ''}>정전 요청 (금 300)</button>
+              <button data-act="truce" data-fid="${fid}" ${(tr > 0 || tried) ? 'disabled' : ''}>정전 요청 (금 ${truceCost})</button>
               <button data-act="rumor" data-fid="${fid}">위서의심 (금 200)</button>
             </div>
           </div>`;
@@ -2344,27 +2362,31 @@
           const fid = btn.dataset.fid;
           const act = btn.dataset.act;
           if (act === 'truce') {
-            if (city.gold < 300) { showToast('금 300이 필요합니다.', 'bad'); return; }
-            city.gold -= 300;
-            const ok = Math.random() * 100 < clamp(42 + state.trust * 0.45, 35, 92);
+            if (state.truceTriedThisTurn) { showToast('정전 요청은 한 달에 1번만 가능합니다.', 'bad'); return; }
+            if (city.gold < truceCost) { showToast(`금 ${truceCost}이 필요합니다.`, 'bad'); return; }
+            city.gold -= truceCost;
+            state.truceTriedThisTurn = true;
+            const ok = Math.random() * 100 < clamp(42 + state.trust * 0.45 - activeTruces * 10, 28, 88);
             if (ok) {
-              state.truces[fid] = 4;
-              addLog(`${FACTIONS[fid].name}와(과) 4턴간 정전을 맺었습니다!`, 'good');
-              showToast('정전 성립!', 'good');
+              state.truces[fid] = 3;
+              state.truceCount = (state.truceCount || 0) + 1;
+              addLog(`${FACTIONS[fid].name}와(과) 3턴간 정전을 맺었습니다! (금 ${truceCost} 소요)`, 'good');
+              showToast('정전 성립! (3턴)', 'good');
             } else {
-              addLog(`${FACTIONS[fid].name}이(가) 정전 요청을 거절했습니다.`);
+              addLog(`${FACTIONS[fid].name}이(가) 정전 요청을 거절했습니다. (이번 달 추가 요청 불가)`);
               showToast('정전 거절됨', 'bad');
             }
           } else {
             if (city.gold < 200) { showToast('금 200이 필요합니다.', 'bad'); return; }
             city.gold -= 200;
-            const eGens = state.generals.filter(g => g.faction === fid && !g.ruler);
+            const eGens = state.generals.filter(g => g.faction === fid && !g.ruler).sort((a, b) => a.loy - b.loy);
             if (eGens.length) {
-              const target = eGens[rand(0, eGens.length - 1)];
-              target.loy = clamp(target.loy - 14, 10, 100);
+              const target = eGens[0];
+              target.loy = clamp(target.loy - 20, 10, 100);
               state.trust = clamp(state.trust - 3, 0, 100);
-              addLog(`위서의심 성공: ${FACTIONS[fid].name}의 ${target.name} 충성도 하락.`);
-              showToast(`${target.name} 충성도 -14`, 'good');
+              const warn = target.loy < 50 ? ' (배신 위험!)' : '';
+              addLog(`위서의심 성공: ${FACTIONS[fid].name}의 ${target.name} 충성도 -20 → ${target.loy}${warn}`);
+              showToast(`${target.name} 충성도 -20${warn}`, 'good');
             } else showToast('대상 장수가 없습니다.');
           }
           saveGame(); renderAll(); closeModal();
@@ -2407,7 +2429,7 @@
         ? Math.max(300, Math.min(maxCap, Math.floor(maxCap * 0.8)))
         : clamp(sendVal, 300, Math.max(300, maxCap));
       sendVal = curSend;
-      const foodCost = Math.round(curSend * 0.1);
+      const foodCost = Math.round(curSend * FOOD_RATIO);
       openModal('🔥 출진 편성 (최대 3명)', `
         <div class="field-row"><label>공격 대상 성</label>
           <select id="atkDst">${enemies.map(e => `<option value="${e.id}" ${e.id === dstId ? 'selected' : ''}>${e.name} (${FACTIONS[e.owner].name} · 병력 ${fmt(e.troops)})</option>`).join('')}</select>
@@ -2441,12 +2463,12 @@
         body.querySelector('#atkSend').oninput = e => {
           sendVal = parseInt(e.target.value, 10);
           body.querySelector('#atkSendLabel').textContent = fmt(sendVal);
-          body.querySelector('#atkFoodLabel').textContent = fmt(Math.round(sendVal * 0.1));
+          body.querySelector('#atkFoodLabel').textContent = fmt(Math.round(sendVal * FOOD_RATIO));
         };
         body.querySelector('#atkGo').onclick = () => {
           const dst = cityById(dstId);
           const send = clamp(sendVal, 300, Math.max(300, maxCap));
-          const cost = Math.round(send * 0.1);
+          const cost = Math.round(send * FOOD_RATIO);
           if ((state.truces[dst.owner] || 0) > 0) {
             showToast(`${FACTIONS[dst.owner].name}와(과) 정전 중이라 공격할 수 없습니다.`, 'bad');
             return;
@@ -2619,7 +2641,7 @@
 
   function startBattle(fromCity, toCity, sendTroops, selectedGens) {
     fromCity.troops -= sendTroops;
-    const carryFood = Math.min(fromCity.food, Math.round(sendTroops * 0.22));
+    const carryFood = Math.min(fromCity.food, Math.round(sendTroops * FOOD_RATIO));
     fromCity.food = Math.max(0, fromCity.food - carryFood);
     fromCity.acted = true;
     const defTier = cityTier(toCity);
@@ -2649,6 +2671,7 @@
     const grid = makeGrid(toCity);
     battle = {
       fromCity, toCity, atkFaction: fromCity.owner, defFaction: toCity.owner,
+      playerSide: 'atk', enemySide: 'def',
       grid, units: [...atkUnits, ...defUnits],
       atkFood: carryFood, defTier, starveCutShown: false,
       round: 1, selectedId: atkUnits[0].id, targetId: defUnits[0].id,
@@ -2859,8 +2882,12 @@
     $('battleWeatherChip').textContent = `${w.icon} ${w.name}`;
     $('battleRoundChip').textContent = `제 ${battle.round}턴`;
 
-    const sel = battle.units.find(u => u.id === battle.selectedId && u.troops > 0) || battle.units.find(u => u.side === 'atk' && u.troops > 0);
-    const tgt = battle.units.find(u => u.id === battle.targetId && u.troops > 0) || battle.units.find(u => u.side === 'def' && u.troops > 0);
+    const pSide = battle.playerSide || 'atk';
+    const eSide = battle.enemySide || (pSide === 'atk' ? 'def' : 'atk');
+    const isDef = pSide === 'def';
+    $('battleTitle').textContent = isDef ? `🛡️ ${battle.toCity.name} 수비전` : `${battle.fromCity.name} → ${battle.toCity.name}`;
+    const sel = battle.units.find(u => u.id === battle.selectedId && u.troops > 0 && u.side === pSide) || battle.units.find(u => u.side === pSide && u.troops > 0);
+    const tgt = battle.units.find(u => u.id === battle.targetId && u.troops > 0 && u.side === eSide) || battle.units.find(u => u.side === eSide && u.troops > 0);
     if (sel) battle.selectedId = sel.id;
     if (tgt) battle.targetId = tgt.id;
 
@@ -2870,17 +2897,17 @@
       arrow:  { label:'사격', icon:'🏹', range:2 },
       fire:   { label:'화계', icon:'🔥', range:2 }
     };
-    const aim = (battle.aimMode && AIM_SPEC[battle.aimMode] && sel && !sel.acted && sel.side === 'atk') ? battle.aimMode : null;
+    const aim = (battle.aimMode && AIM_SPEC[battle.aimMode] && sel && !sel.acted && sel.side === pSide) ? battle.aimMode : null;
     if (!aim && battle.aimMode) battle.aimMode = null;
     const aimSpec = aim ? AIM_SPEC[aim] : null;
-    const aimEnemies = (aimSpec && sel) ? battle.units.filter(u => u.troops > 0 && u.side === 'def' && hexDist(sel, u) <= aimSpec.range) : [];
+    const aimEnemies = (aimSpec && sel) ? battle.units.filter(u => u.troops > 0 && u.side === eSide && hexDist(sel, u) <= aimSpec.range) : [];
 
     const patMap = { plain:'url(#patPlain)', forest:'url(#patForest)', mountain:'url(#patMountain)', river:'url(#patRiver)', castle:'url(#patCastle)' };
     let hexHtml = battleTileDefs();
     battle.grid.forEach(h => {
       const { x, y } = hexCenter(h.col, h.row);
       const t = TERRAIN_MAP[h.terrain];
-      const occupiedEnemy = battle.units.some(u => u.troops > 0 && u.side === 'def' && u.col === h.col && u.row === h.row);
+      const occupiedEnemy = battle.units.some(u => u.troops > 0 && u.side === eSide && u.col === h.col && u.row === h.row);
       const dSel = sel ? hexDist(sel, h) : 99;
       if (aimSpec && sel) {
         const inAim = dSel >= 1 && dSel <= aimSpec.range;
@@ -2896,8 +2923,8 @@
           hexHtml += `<circle cx="${x}" cy="${y}" r="3.5" fill="#ffe270" opacity="0.85" pointer-events="none"/>`;
         }
       } else {
-        const reachable = sel && !sel.moved && sel.side === 'atk' && h.terrain !== 'river' && dSel === 1 && !battle.units.some(u => u.troops > 0 && u.col === h.col && u.row === h.row);
-        const inAtkRange = sel && !sel.acted && sel.side === 'atk' && occupiedEnemy && dSel <= 2;
+        const reachable = sel && !sel.moved && sel.side === pSide && h.terrain !== 'river' && dSel === 1 && !battle.units.some(u => u.troops > 0 && u.col === h.col && u.row === h.row);
+        const inAtkRange = sel && !sel.acted && sel.side === pSide && occupiedEnemy && dSel <= 2;
         const strokeC = inAtkRange ? '#ff6c60' : (reachable ? '#66c2ff' : 'rgba(242,207,120,.26)');
         const strokeW = (inAtkRange || reachable) ? 2.8 : 1.05;
         hexHtml += `<polygon class="hex-cell" data-c="${h.col}" data-r="${h.row}" points="${hexPoints(x, y)}" fill="${h.fire ? '#b83c24' : (patMap[h.terrain] || t.fill)}" fill-opacity="${h.fire ? '0.82' : (h.terrain === 'river' ? '0.68' : '0.46')}" stroke="${strokeC}" stroke-width="${strokeW}"/>`;
@@ -2915,7 +2942,7 @@
     let unitHtml = '';
     battle.units.filter(u => u.troops > 0).forEach(u => {
       const { x, y } = hexCenter(u.col, u.row);
-      const isAimHit = aimSpec && u.side === 'def' && sel && hexDist(sel, u) <= aimSpec.range;
+      const isAimHit = aimSpec && u.side === eSide && sel && hexDist(sel, u) <= aimSpec.range;
       const ring = (sel && u.id === sel.id) ? `<circle cx="${x}" cy="${y}" r="26" fill="none" stroke="#ffe270" stroke-width="2.6"/>`
                  : isAimHit ? `<circle cx="${x}" cy="${y}" r="28" fill="none" stroke="#4dff91" stroke-width="3.2"/><rect x="${x-20}" y="${y-34}" width="40" height="15" rx="7" fill="#16a34a" stroke="#b9ffd2" stroke-width="1"/><text x="${x}" y="${y-23}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff" pointer-events="none">${aimSpec.label}</text>`
                  : (tgt && u.id === tgt.id) ? `<circle cx="${x}" cy="${y}" r="26" fill="none" stroke="#ff6c60" stroke-width="2.6" stroke-dasharray="5 3"/>` : '';
@@ -2973,10 +3000,10 @@
 
     svg.querySelectorAll('.hex-cell').forEach(p => {
       p.onclick = async () => {
-        if (battle.busy || !sel || sel.side !== 'atk') return;
+        if (battle.busy || !sel || sel.side !== pSide) return;
         const col = +p.dataset.c, row = +p.dataset.r;
         if (aimSpec) {
-          const hitEnemy = battle.units.find(u => u.troops > 0 && u.side === 'def' && u.col === col && u.row === row && hexDist(sel, u) <= aimSpec.range);
+          const hitEnemy = battle.units.find(u => u.troops > 0 && u.side === eSide && u.col === col && u.row === row && hexDist(sel, u) <= aimSpec.range);
           if (hitEnemy) { await execAimAttack(hitEnemy, aim); return; }
           battle.aimMode = null; renderBattle(); return;
         }
@@ -2998,12 +3025,12 @@
         if (battle.busy) return;
         const u = battle.units.find(x => x.id === g.dataset.uid);
         if (!u) return;
-        if (aimSpec && u.side === 'def' && sel && hexDist(sel, u) <= aimSpec.range) {
+        if (aimSpec && u.side === eSide && sel && hexDist(sel, u) <= aimSpec.range) {
           await execAimAttack(u, aim);
           return;
         }
         battle.aimMode = null;
-        if (u.side === 'atk') battle.selectedId = u.id;
+        if (u.side === pSide) battle.selectedId = u.id;
         else battle.targetId = u.id;
         playSfx('tap'); renderBattle();
       };
@@ -3028,8 +3055,8 @@
     const dist = (sel && tgt) ? hexDist(sel, tgt) : 99;
     const canAct = sel && !sel.acted && !battle.busy;
 
-    const r1Enemies = sel ? battle.units.filter(u => u.troops > 0 && u.side === 'def' && hexDist(sel, u) <= 1) : [];
-    const r2Enemies = sel ? battle.units.filter(u => u.troops > 0 && u.side === 'def' && hexDist(sel, u) <= 2) : [];
+    const r1Enemies = sel ? battle.units.filter(u => u.troops > 0 && u.side === eSide && hexDist(sel, u) <= 1) : [];
+    const r2Enemies = sel ? battle.units.filter(u => u.troops > 0 && u.side === eSide && hexDist(sel, u) <= 2) : [];
     const cntR1 = r1Enemies.length, cntR2 = r2Enemies.length;
     const duelTarget = (tgt && sel && hexDist(sel, tgt) <= 1) ? tgt : r1Enemies[0];
 
@@ -3073,8 +3100,20 @@
       if (!checkBattleEnd()) renderBattle();
     };
     $('bEndTurn').onclick = runEnemyPhase;
+    $('bRetreat').textContent = isDef ? '🏳️ 성 포기' : '🏃 퇴각';
     $('bRetreat').onclick = () => {
       if (battle.busy) return;
+      if (isDef) {
+        const atkSurv = battle.units.filter(u => u.side === 'atk').reduce((s, u) => s + u.troops, 0);
+        const oldOwner = battle.toCity.owner;
+        battle.toCity.owner = battle.atkFaction;
+        relocateDefeatedGenerals(battle.toCity, oldOwner);
+        battle.toCity.troops = Math.max(300, atkSurv);
+        addLog(`⚠️ ${battle.toCity.name}에서 철수하여 성이 함락되었습니다.`, 'bad');
+        showToast(`${battle.toCity.name} 함락`, 'bad');
+        battle = null; showOnly('gameScreen'); checkEndState(); saveGame(); renderAll();
+        return;
+      }
       const rem = battle.units.filter(u => u.side === 'atk').reduce((s, u) => s + u.troops, 0);
       battle.fromCity.troops += rem;
       battle.toCity.troops = Math.max(200, battle.units.filter(u => u.side === 'def').reduce((s, u) => s + u.troops, 0));
@@ -3087,10 +3126,12 @@
   async function runEnemyPhase() {
     if (!battle || battle.busy) return;
     battle.busy = true;
-    const enemies = battle.units.filter(u => u.side === 'def' && u.troops > 0);
+    const pSide = battle.playerSide || 'atk';
+    const eSide = battle.enemySide || (pSide === 'atk' ? 'def' : 'atk');
+    const enemies = battle.units.filter(u => u.side === eSide && u.troops > 0);
     for (const eu of enemies) {
       if (!battle) return;
-      const targets = battle.units.filter(u => u.side === 'atk' && u.troops > 0).sort((a, b) => hexDist(eu, a) - hexDist(eu, b));
+      const targets = battle.units.filter(u => u.side === pSide && u.troops > 0).sort((a, b) => hexDist(eu, a) - hexDist(eu, b));
       if (!targets.length) { checkBattleEnd(); return; }
       const tgt = targets[0];
       if (hexDist(eu, tgt) > 1) {
@@ -3538,6 +3579,21 @@
         }, true);
         return true;
       }
+      if (battle.playerSide === 'def') {
+        const atkSurv = atkAlive.reduce((s, u) => s + u.troops, 0);
+        const oldOwner = battle.toCity.owner;
+        battle.toCity.owner = battle.atkFaction;
+        relocateDefeatedGenerals(battle.toCity, oldOwner);
+        battle.toCity.troops = Math.max(300, atkSurv);
+        addLog(`⚠️ ${FACTIONS[battle.atkFaction].name}의 총공세로 ${battle.toCity.name}이(가) 함락됐습니다!`, 'bad');
+        showToast(`⚠️ ${battle.toCity.name} 함락!`, 'bad');
+        const dstName = battle.toCity.name;
+        battle = null;
+        showOnly('gameScreen');
+        checkEndState(); saveGame(); renderAll();
+        if (myCities().length === 1 && state.turn >= 5) playMilestoneCutscene('low_troops_crisis', dstName);
+        return true;
+      }
       if (state && state.tutorialMode) {
         battle = null;
         try { localStorage.setItem(TUT_DONE_KEY, '1'); } catch (e) {}
@@ -3584,9 +3640,19 @@
       return true;
     }
     if (!atkAlive.length) {
-      playSfx('lose');
       const dSurv = defAlive.reduce((s, u) => s + u.troops, 0);
       battle.toCity.troops = Math.max(300, dSurv);
+      if (battle.playerSide === 'def') {
+        playSfx('win');
+        battle.toCity.loyalty = clamp((battle.toCity.loyalty || 70) + 6, 0, 100);
+        addLog(`🛡️ 대승! ${battle.toCity.name} 수비군이 ${FACTIONS[battle.atkFaction].name} 침공군을 격퇴했습니다! (생존 ${fmt(dSurv)}명)`, 'good');
+        showToast(`🛡️ ${battle.toCity.name} 방어 대승!`, 'good');
+        battle = null;
+        showOnly('gameScreen');
+        checkEndState(); saveGame(); renderAll();
+        return true;
+      }
+      playSfx('lose');
       addLog(`${battle.toCity.name} 공략에 실패했습니다.`);
       showToast(`${battle.toCity.name} 공략 실패`, 'bad');
       battle = null;
@@ -3650,6 +3716,97 @@
     saveGame(); renderAll();
   }
 
+  function startDefenseBattle(fromCity, toCity, atkTroops) {
+    const atkFaction = fromCity.owner;
+    const defFaction = toCity.owner;
+    const atkCandidates = state.generals.filter(g => g.city === fromCity.id && g.faction === atkFaction).slice(0, 3);
+    const atkGens = atkCandidates.length ? atkCandidates : [{ id:'invader', name:`${fromCity.name} 침공군장`, faction:atkFaction, city:fromCity.id, ldr:74, war:74, int:66, pol:58, cha:64, loy:90, role:'gen', unit:'cav' }];
+    const atkShares = allocateTroops(atkGens, atkTroops);
+    const atkUnits = atkGens.map((g, i) => ({
+      id: 'a' + i, side: 'atk', faction: atkFaction, gen: g,
+      troops: atkShares[i], maxTroops: atkShares[i], morale: 84, train: fromCity.train || 70,
+      col: 0, row: i === 0 ? 2 : (i === 1 ? 1 : 3), moved: false, acted: false, skillUsed: false
+    }));
+    let defGens = gensInCity(toCity.id).slice(0, 3);
+    if (!defGens.length) {
+      defGens = [{ id:'garrison', name:`${toCity.name} 수비장`, faction:defFaction, city:toCity.id, ldr:66, war:66, int:60, pol:55, cha:60, loy:90, role:'gen', unit:'spr' }];
+    }
+    const defTier = cityTier(toCity);
+    const tierMoraleBonus = defTier === 3 ? 16 : (defTier === 2 ? 8 : 0);
+    const defShares = allocateTroops(defGens, toCity.troops);
+    const defUnits = defGens.map((g, i) => ({
+      id: 'd' + i, side: 'def', faction: defFaction, gen: g,
+      troops: defShares[i], maxTroops: defShares[i], morale: clamp(82 + Math.floor((toCity.train || 60) / 10) + tierMoraleBonus, 10, 100),
+      train: toCity.train || 60,
+      col: i === 0 ? 5 : 4, row: i === 0 ? 2 : (i === 1 ? 1 : 3), moved: false, acted: false, skillUsed: false
+    }));
+    const grid = makeGrid(toCity);
+    battle = {
+      fromCity, toCity, atkFaction, defFaction,
+      playerSide: 'def', enemySide: 'atk',
+      grid, units: [...atkUnits, ...defUnits],
+      atkFood: Math.round(atkTroops * FOOD_RATIO), defTier, starveCutShown: false,
+      round: 1, selectedId: defUnits[0].id, targetId: atkUnits[0].id,
+      captives: [], busy: false
+    };
+    battleLogs = [];
+    showOnly('battleScreen');
+    bLog(`🛡️ ${FACTIONS[atkFaction].name} ${fromCity.name}군 침공! ${toCity.name} 수비전 개막!`);
+    bLog(`🏯 Lv${defTier} 성곽 수성 이점 적용${tierMoraleBonus ? ` (수비 사기+${tierMoraleBonus})` : ''}`);
+    renderBattle();
+    for (const a of atkUnits) {
+      let found = null;
+      for (const d of defUnits) {
+        const dlg = findRivalDialogue(a.gen.id, d.gen.id);
+        if (dlg) { found = { a, d, dlg }; break; }
+      }
+      if (found) {
+        bLog(`💬 [${found.dlg.tag}] ${found.d.gen.name} ↔ ${found.a.gen.name} 대면!`);
+        playRivalCutscene(found.d, found.a, found.dlg);
+        break;
+      }
+    }
+  }
+
+  function openDefensePrompt(atkInfo) {
+    const { fromCity, dst, atk } = atkInfo;
+    const fName = FACTIONS[fromCity.owner].name;
+    openModal(`🛡️ 침공 경보! — ${dst.name}`, `
+      <div style="font-size:13.5px;line-height:1.6;">
+        <b>${fName}</b>(${fromCity.name})이(가) <b>${dst.name}</b>을(를) 침공했습니다!<br>
+        적 침공 병력: <b style="color:#ff8a7e;">${fmt(atk)}명</b> · 아군 수비 병력: <b style="color:#6ee7b7;">${fmt(dst.troops)}명</b> (Lv${cityTier(dst)} 성곽)
+      </div>
+      <div class="opt-list">
+        <button id="defManualBtn" class="primary">⚔️ 직접 수비전 지휘!</button>
+        <button id="defAutoBtn" class="ghost">⚡ 자동 방어 판정</button>
+      </div>
+    `, body => {
+      body.querySelector('#defManualBtn').onclick = () => {
+        closeModal();
+        playSfx('drum');
+        startDefenseBattle(fromCity, dst, atk);
+      };
+      body.querySelector('#defAutoBtn').onclick = () => {
+        closeModal();
+        const oldOwner = dst.owner;
+        const winRate = atk / (dst.troops * dst.def + 1);
+        if (winRate > 1.05) {
+          dst.owner = fromCity.owner;
+          relocateDefeatedGenerals(dst, oldOwner);
+          dst.troops = Math.max(300, Math.round(atk * 0.62));
+          addLog(`⚠️ ${fName}이(가) ${dst.name}을(를) 점령했습니다!`, 'bad');
+          showToast(`⚠️ ${dst.name} 함락!`, 'bad');
+          if (oldOwner === state.playerFaction && myCities().length === 1 && state.turn >= 5) playMilestoneCutscene('low_troops_crisis', dst.name);
+        } else {
+          dst.troops = Math.max(200, Math.round(dst.troops * 0.72));
+          addLog(`🛡️ ${dst.name} 수비군이 ${fName}의 침공을 막아냈습니다!`, 'good');
+          showToast(`🛡️ ${dst.name} 방어 성공!`, 'good');
+        }
+        checkEndState(); saveGame(); renderAll();
+      };
+    }, true);
+  }
+
   // Monthly End Turn & AI
   function runEndTurn() {
     if (state.gameOver) return;
@@ -3664,6 +3821,7 @@
     state.foodRate = rand(3, 6);
     state.weather = WEATHERS[rand(0, WEATHERS.length - 1)].id;
     state.truces = state.truces || {};
+    state.truceTriedThisTurn = false;
     Object.keys(state.truces).forEach(k => {
       state.truces[k]--;
       if (state.truces[k] <= 0) delete state.truces[k];
@@ -3746,64 +3904,102 @@
       addLog(`📦 매달 지원(${FACTIONS[state.playerFaction].diff}): 금+${sup.gold} · 군량+${sup.food} · 병력+${sup.troops}`);
     }
 
-    // AI Turns (scaled by selected faction; hardMode always harder)
-    const aiDraftMap = { baekje: 950, goguryeo: 1200, silla: 1050, gaya: 850 };
-    const aiAtkMap   = { baekje: 0.35, goguryeo: 0.45, silla: 0.40, gaya: 0.37 };
-    const aiDraft = (aiDraftMap[state.playerFaction] || 950) + (state.hardMode ? 350 : 0);
-    const aiAtkChance = (aiAtkMap[state.playerFaction] || 0.37) + (state.hardMode ? 0.12 : 0);
-    const enemyCities = state.cities.filter(c => c.owner !== state.playerFaction);
-    enemyCities.forEach(c => {
-      const cap = state.hardMode ? 13500 : 10500;
-      if (c.troops < cap && c.gold >= 150 && Math.random() < 0.76) {
-        c.gold -= 100; c.troops += aiDraft;
-      }
-      c.train = clamp(c.train + 4, 0, 95);
-      // AI attacks weakest neighbor by troops * def
-      if (c.troops >= 3600 && Math.random() < aiAtkChance) {
-        const targets = c.adj.map(cityById).filter(o => {
-          if (!o || o.owner === c.owner) return false;
-          if (o.owner === state.playerFaction) {
-            if (state.turn <= 5) return false;
-            if ((state.truces[c.owner] || 0) > 0) return false;
-          }
-          return c.troops > o.troops * 1.12;
-        }).sort((a, b) => (a.troops * a.def) - (b.troops * b.def));
-        if (targets.length) {
-          const dst = targets[0];
-          const atk = Math.round(c.troops * 0.6);
-          const oldOwner = dst.owner;
-          if (dst.owner === state.playerFaction) {
-            c.troops -= atk;
-            const winRate = atk / (dst.troops * dst.def + 1);
-            if (winRate > 1.05) {
-              dst.owner = c.owner;
-              relocateDefeatedGenerals(dst, oldOwner);
-              dst.troops = Math.max(300, Math.round(atk * 0.55));
-              addLog(`⚠️ ${FACTIONS[c.owner].name}이(가) ${dst.name}을(를) 점령했습니다!`, 'bad');
-              alertMsg = `⚠️ ${dst.name} 함락!`;
-              if (oldOwner === state.playerFaction && myCities().length === 1 && state.turn >= 5) {
-                playMilestoneCutscene('low_troops_crisis', dst.name);
-              }
+    // Loyalty betrayal / defection system (makes 위서의심 & trust genuinely meaningful!)
+    if (!state.tutorialMode && state.turn >= 2) {
+      const aliveFids = [...new Set(state.cities.map(c => c.owner))];
+      state.generals.slice().forEach(g => {
+        if (!g.faction || g.ruler) return;
+        const loy = g.loy ?? 80;
+        if (loy >= 50) return;
+        const chance = clamp((50 - loy) * 1.4, 8, 52) / 100;
+        if (Math.random() >= chance) return;
+        const oldFid = g.faction;
+        const others = aliveFids.filter(f => f !== oldFid);
+        if (others.length && Math.random() < 0.65) {
+          const newFid = (oldFid !== state.playerFaction && Math.random() < 0.55) ? state.playerFaction : others[rand(0, others.length - 1)];
+          const dstCity = state.cities.find(c => c.owner === newFid);
+          if (dstCity) {
+            g.faction = newFid; g.city = dstCity.id; g.loy = 76;
+            const cFrom = cityById(g.city);
+            if (cFrom && cFrom.assigneeId === g.id) cFrom.assigneeId = null;
+            if (newFid === state.playerFaction) {
+              addLog(`⚡ 투항! ${FACTIONS[oldFid].name}의 ${g.name}이(가) 불만을 품고 아군(${dstCity.name})에 합류했습니다!`, 'good');
+              showToast(`🎉 ${g.name} 투항!`, 'good');
+            } else if (oldFid === state.playerFaction) {
+              addLog(`💔 배신! ${g.name}이(가) 충성도 저하(${loy})로 ${FACTIONS[newFid].name}에 투항했습니다!`, 'bad');
+              alertMsg = `💔 ${g.name} 배신!`;
             } else {
-              dst.troops = Math.max(200, Math.round(dst.troops * 0.72));
-              addLog(`🛡️ ${dst.name} 수비군이 ${FACTIONS[c.owner].name}의 침공을 막아냈습니다!`, 'good');
-              if (!alertMsg) alertMsg = `🛡️ ${dst.name} 방어 성공!`;
+              addLog(`⚡ ${FACTIONS[oldFid].name}의 ${g.name}이(가) ${FACTIONS[newFid].name}으로 투항했습니다.`);
             }
+          }
+        } else {
+          g.faction = null;
+          if (oldFid === state.playerFaction) {
+            addLog(`💔 이탈! ${g.name}이(가) 충성도 저하(${loy})로 하야했습니다.`, 'bad');
           } else {
-            c.troops -= atk;
-            dst.owner = c.owner;
-            relocateDefeatedGenerals(dst, oldOwner);
-            dst.troops = Math.max(300, Math.round(atk * 0.55));
+            addLog(`⚡ ${FACTIONS[oldFid].name}의 ${g.name}이(가) 군주를 떠나 재야로 내려갔습니다.`, 'good');
           }
         }
-      }
-    });
+      });
+    }
+
+    // AI Turns (skipped in tutorial mode so 연습 요새 stays at 650 troops!)
+    let pendingDefense = null;
+    if (!state.tutorialMode) {
+      const aiDraftMap = { baekje: 700, goguryeo: 920, silla: 800, gaya: 650 };
+      const aiAtkMap   = { baekje: 0.30, goguryeo: 0.38, silla: 0.34, gaya: 0.32 };
+      const aiDraft = (aiDraftMap[state.playerFaction] || 750) + (state.hardMode ? 280 : 0);
+      const aiAtkChance = (aiAtkMap[state.playerFaction] || 0.33) + (state.hardMode ? 0.10 : 0);
+      const enemyCities = state.cities.filter(c => c.owner !== state.playerFaction);
+      enemyCities.forEach(c => {
+        const cap = state.hardMode ? 12500 : 9500;
+        if (c.troops < cap && c.gold >= 150 && Math.random() < 0.72) {
+          c.gold -= 100; c.troops += aiDraft;
+        }
+        c.train = clamp(c.train + 4, 0, 95);
+        // Smarter threshold reduces endless ping-pong captures
+        if (c.troops >= 4000 && Math.random() < aiAtkChance) {
+          const targets = c.adj.map(cityById).filter(o => {
+            if (!o || o.owner === c.owner) return false;
+            if (o.owner === state.playerFaction) {
+              if (state.turn <= 5) return false;
+              if ((state.truces[c.owner] || 0) > 0) return false;
+            }
+            return c.troops > o.troops * 1.25;
+          }).sort((a, b) => (a.troops * a.def) - (b.troops * b.def));
+          if (targets.length) {
+            const dst = targets[0];
+            const atk = Math.round(c.troops * 0.58);
+            const oldOwner = dst.owner;
+            if (dst.owner === state.playerFaction) {
+              if (!pendingDefense) {
+                c.troops -= atk;
+                pendingDefense = { fromCity: c, dst, atk };
+              }
+            } else {
+              c.troops -= atk;
+              dst.owner = c.owner;
+              relocateDefeatedGenerals(dst, oldOwner);
+              dst.troops = Math.max(400, Math.round(atk * 0.65));
+            }
+          }
+        }
+      });
+    }
 
     checkEndState();
-    if (!state.gameOver && !state.tutorialMode && myCities().length && Math.random() < 0.28) triggerEvent();
-    showToast(alertMsg || `${state.year}년 ${state.month}월 · 쌀 시세 1=${state.foodRate}`, alertMsg.startsWith('⚠️') ? 'bad' : (alertMsg ? 'good' : ''));
     saveGame(); renderAll();
-    if (state.tutorialMode) updateVrBar();
+    if (state.tutorialMode) {
+      updateVrBar();
+      showToast(`${state.year}년 ${state.month}월 · 명령을 계속하세요!`, 'good');
+      return;
+    }
+    if (!state.gameOver && pendingDefense) {
+      openDefensePrompt(pendingDefense);
+      return;
+    }
+    if (!state.gameOver && myCities().length && Math.random() < 0.28) triggerEvent();
+    showToast(alertMsg || `${state.year}년 ${state.month}월 · 쌀 시세 1=${state.foodRate}`, alertMsg.startsWith('⚠️') || alertMsg.startsWith('💔') ? 'bad' : (alertMsg ? 'good' : ''));
   }
 
   function triggerEvent() {
@@ -3989,6 +4185,12 @@
   };
   $('barNextMonthBtn').onclick = runEndTurn;
   const PATCH_NOTES = [
+    { ver: 'v1.16', date: '2026-12-28', items: [
+      '버그 수정 5건: 튜토리얼 적 징병 차단(병력 650 고정), 튜토리얼 후 신군주 보존, 출진 군량 표시·차감(22%) 일치, 지도 비/눈/번영/민란 연기 정상 표시, 튜토리얼 계백·연개소문 고유 ID 수정',
+      '직접 수비전 도입! 적 침공 시 [직접 수비전 지휘] 또는 [자동 방어 판정] 선택 가능',
+      '정전(휴전) 밸런스 조정: 월 1회 제한 · 지속 3턴 · 신청할수록 비용 증가',
+      '장수 충성도 배신/투항 시스템 추가 (충성 50 미만 이탈 가능 · 위서의심 -20 강화) 및 AI 땅따먹기 템포 개선'
+    ]},
     { ver: 'v1.15', date: '2026-12-28', items: [
       '지도 병력 숫자 알약·도시 이름 겹침 완전 제거: [성 이름 + 병력 수]를 단일 통합 배지로 결합하고 성채 크기 최적화'
     ]},
